@@ -8,7 +8,7 @@ set -euo pipefail
 out=${1:?usage: $0 <directory> [name of the microphone]}
 name=${2:-Lan Mouse Microphone}
 commit=fd80bb03a7e64de91f95698acff67168d28ab195
-id=de.feschber.LanMouse.Microphone
+id=io.github.rodrigoalbe.LanMouse.Microphone
 
 mkdir -p "$out"
 out=$(cd "$out" && pwd)

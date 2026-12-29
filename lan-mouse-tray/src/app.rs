@@ -11,7 +11,7 @@ use std::{
     path::PathBuf,
     process::{Command, Stdio},
     sync::{
-        Arc,
+        Arc, LazyLock,
         atomic::{AtomicU32, Ordering},
     },
     thread,
@@ -202,8 +202,8 @@ fn open_log() -> io::Result<File> {
     let dir = env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("lan-mouse/logs"));
     let dir = dir.ok_or(io::ErrorKind::NotFound)?;
     fs::create_dir_all(&dir)?;
-    let path = dir.join("registro.txt");
-    let _ = fs::rename(&path, dir.join("registro-anterior.txt"));
+    let path = dir.join("app.log");
+    let _ = fs::rename(&path, dir.join("app.old.log"));
     OpenOptions::new().create(true).append(true).open(path)
 }
 
@@ -231,6 +231,21 @@ fn is_first_instance() -> bool {
     mutex.is_ok() && unsafe { GetLastError() } != ERROR_ALREADY_EXISTS
 }
 
+/// The text in the language of the system.
+fn t(english: &'static str, portuguese: &'static str) -> &'static str {
+    static PORTUGUESE: LazyLock<bool> = LazyLock::new(|| {
+        #[cfg(target_os = "macos")]
+        return objc2_foundation::NSLocale::preferredLanguages()
+            .firstObject()
+            .is_some_and(|language| language.to_string().starts_with("pt"));
+        #[cfg(windows)]
+        // the lower ten bits are the language, the others are the region
+        return unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() } & 0x3ff
+            == 0x16;
+    });
+    if *PORTUGUESE { portuguese } else { english }
+}
+
 struct Ui {
     status: MenuItem,
     toggle: MenuItem,
@@ -245,12 +260,12 @@ impl Ui {
         let status = MenuItem::new("", false, None);
         let toggle = MenuItem::new("", true, None);
         let autostart = CheckMenuItem::new(
-            "Abrir junto com o computador",
+            t("Open at login", "Abrir junto com o computador"),
             true,
             autostart::enabled(),
             None,
         );
-        let quit = MenuItem::new("Sair", true, None);
+        let quit = MenuItem::new(t("Quit", "Sair"), true, None);
         let menu = Menu::with_items(&[
             &status,
             &toggle,
@@ -277,14 +292,26 @@ impl Ui {
     fn show(&mut self, daemon: &Daemon, link: &Link) {
         let on = daemon.wanted();
         let status = match daemon.problem() {
-            Some(Problem::PermissionMissing) => "Falta permissão. Abrir Ajustes…",
-            Some(Problem::RunsElsewhere) => "O Lan Mouse já está aberto em outra janela",
-            Some(Problem::Exited) => "Parou sozinho. Tentando de novo…",
-            None if !on && daemon.running() => "Desligando…",
-            None if !on => "Desligado",
-            None if !link.ready() => "Ligado: iniciando…",
-            None if link.connected() => "Ligado: conectado",
-            None => "Ligado: esperando o outro computador",
+            Some(Problem::PermissionMissing) => t(
+                "Permission missing. Open Settings…",
+                "Falta permissão. Abrir Ajustes…",
+            ),
+            Some(Problem::RunsElsewhere) => t(
+                "Lan Mouse is already running elsewhere",
+                "O Lan Mouse já está aberto em outra janela",
+            ),
+            Some(Problem::Exited) => t(
+                "Stopped unexpectedly. Trying again…",
+                "Parou sozinho. Tentando de novo…",
+            ),
+            None if !on && daemon.running() => t("Turning off…", "Desligando…"),
+            None if !on => t("Off", "Desligado"),
+            None if !link.ready() => t("On: starting…", "Ligado: iniciando…"),
+            None if link.connected() => t("On: connected", "Ligado: conectado"),
+            None => t(
+                "On: waiting for the other device",
+                "Ligado: esperando o outro computador",
+            ),
         };
         if self.shown == Some((on, status)) {
             return;
@@ -293,7 +320,11 @@ impl Ui {
         self.status.set_text(status);
         self.status
             .set_enabled(daemon.problem() == Some(Problem::PermissionMissing));
-        self.toggle.set_text(if on { "Desligar" } else { "Ligar" });
+        self.toggle.set_text(if on {
+            t("Turn off", "Desligar")
+        } else {
+            t("Turn on", "Ligar")
+        });
         let _ = self.tray.set_tooltip(Some(format!("Lan Mouse\n{status}")));
         #[cfg(target_os = "macos")]
         let _ = self.tray.set_icon_templated(Some(icon(on)));
@@ -304,7 +335,8 @@ impl Ui {
     fn set_autostart(&self) {
         // the menu has already changed the check mark
         if let Err(e) = autostart::set(self.autostart.is_checked()) {
-            self.status.set_text(format!("Não deu: {e}"));
+            self.status
+                .set_text(format!("{}: {e}", t("Failed", "Não deu")));
         }
         self.autostart.set_checked(autostart::enabled());
     }

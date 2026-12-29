@@ -1,3 +1,83 @@
+# Lan Mouse with sound, microphone and an on/off button
+
+A fork of [Lan Mouse](https://github.com/feschber/lan-mouse) by Ferdinand Schober and contributors, which shares one keyboard and mouse between computers. It adds what we were missing with the keyboard on a Windows PC and a Mac next to it:
+
+- **On/off button** in the macOS menu bar and the Windows notification area, in English and Portuguese ([more](#menu-bar--notification-area-app))
+- **Sound**: what the Mac plays comes out of the headset of the PC
+- **Microphone**: programs on the Mac can use the headset microphone of the PC, which is only on while one of them listens
+- **Keys on bad Wi-Fi**: keys and clicks are repeated until they are acknowledged, so none is lost or stays pressed (offered to Lan Mouse in [#609](https://github.com/feschber/lan-mouse/pull/609))
+- **Copy and paste** of text and files, based on [#555](https://github.com/feschber/lan-mouse/pull/555) by Mayank Bansal, and an option that makes Ctrl+C and Ctrl+V work on the Mac
+
+## Before you try it
+- We use it every day with one Mac (Apple silicon, macOS 27) and one Windows PC. On Linux it only compiles; sound, microphone and the button do not exist there.
+- Sound only goes from a Mac to Windows, the microphone only from Windows to a Mac.
+- There are no downloads, you build it yourself. macOS therefore asks for the permissions again after every build.
+- It connects to the original Lan Mouse as well, but needs this version on both devices for everything listed above.
+
+## Build and install
+You need [Rust](https://rustup.rs) and a copy of this repository. The commands run in its directory.
+
+### Mac
+1. `brew install librsvg`, then `build-aux/macos-app.sh /Applications` builds `Lan Mouse.app` there.
+2. Write the configuration below to `~/.config/lan-mouse/config.toml` and open the app.
+3. Click its icon in the menu bar, then "Permission missing. Open Settings…". Add Lan Mouse with **+**. On macOS 27, choose **Override System Protections** in the next step and confirm all warnings, otherwise it disappears from the list again. Do the same for Input Monitoring.
+
+These permissions allow the app to control the whole Mac, which is what moving its cursor and typing on it takes.
+
+### Windows
+1. `cargo build --release --no-default-features -p lan-mouse -p lan-mouse-tray`
+2. Put `lan-mouse.exe` and `lan-mouse-tray.exe` from `target\release` in one directory, with the configuration below as `config.toml`.
+3. Open `lan-mouse-tray.exe` and allow it in the firewall, for private networks.
+
+We build the Windows programs on the Mac, with `brew install mingw-w64`, `rustup target add x86_64-pc-windows-gnu` and `--target x86_64-pc-windows-gnu`.
+
+### Configuration
+Each device has to trust the fingerprint of the other one. After the first start it is in the log of the device, in the line `fingerprint of this device` (`~/Library/Logs/Lan Mouse/app.log` or `%LOCALAPPDATA%\lan-mouse\logs\app.log`).
+
+On the Mac:
+```toml
+sound = true
+microphone = true
+# Ctrl of the PC keyboard acts as Cmd, the Windows key as Control
+ctrl_as_cmd = true
+
+[authorized_fingerprints]
+"<fingerprint of the PC>" = "pc"
+```
+
+On the PC:
+```toml
+sound = true
+microphone = true
+
+[authorized_fingerprints]
+"<fingerprint of the Mac>" = "mac"
+
+[[clients]]
+# the side of the screen where the Mac is: left, right, top or bottom
+position = "left"
+hostname = "my-mac.local"
+activate_on_startup = true
+```
+
+Turn Lan Mouse off and on again after a change of `sound`, `microphone` or `ctrl_as_cmd`. All settings are explained [below](#configuration-1).
+
+### Microphone driver
+Programs on the Mac see the microphone of the PC through a virtual one. It is [BlackHole](https://github.com/ExistentialAudio/BlackHole) by Existential Audio (GPL-3.0) under another name, and building it takes Xcode:
+
+```sh
+build-aux/macos-microphone.sh target
+sudo ditto target/LanMouseMicrophone.driver /Library/Audio/Plug-Ins/HAL/LanMouseMicrophone.driver
+sudo killall coreaudiod
+```
+
+Then choose "Lan Mouse Microphone" in the program that should hear you. To remove it, delete that directory in `/Library/Audio/Plug-Ins/HAL` and restart the Mac.
+
+## License
+GPL-3.0-or-later, like Lan Mouse. Please report problems with this version here and not to Lan Mouse, whose own README follows.
+
+---
+
 # Lan Mouse
 
 [![CI](https://github.com/feschber/lan-mouse/actions/workflows/rust.yml/badge.svg)](https://github.com/feschber/lan-mouse/actions/workflows/rust.yml) [![Cachix](https://github.com/feschber/lan-mouse/actions/workflows/cachix.yml/badge.svg)](https://github.com/feschber/lan-mouse/actions/workflows/cachix.yml) [![Release](https://github.com/feschber/lan-mouse/actions/workflows/release.yml/badge.svg)](https://github.com/feschber/lan-mouse/actions/workflows/release.yml)
@@ -437,6 +517,9 @@ sound = true
 # only on while one of them listens. Has to be enabled on both devices. The Mac needs
 # a driver, see `build-aux/macos-microphone.sh` (defaults to false)
 microphone = true
+# Ctrl of a connected keyboard acts as Cmd on this Mac, so that Ctrl+C and Ctrl+V
+# copy and paste, and its Windows key as Control (defaults to false)
+ctrl_as_cmd = false
 # copied files larger than this in total (MiB) are not sent (defaults to 2048)
 file_auto_limit_mb = 2048
 # where received files are stored (defaults to Downloads/Lan Mouse)

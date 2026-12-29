@@ -59,11 +59,11 @@ cat > "$app/Contents/Info.plist" <<EOF
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSAudioCaptureUsageDescription</key>
-  <string>Para tocar o som deste Mac no outro computador.</string>
+  <string>To play the sound of this Mac on the other device.</string>
   <key>NSLocalNetworkUsageDescription</key>
-  <string>Para conversar com o outro computador da sua rede.</string>
+  <string>To talk to the other device in your network.</string>
   <key>NSInputMonitoringUsageDescription</key>
-  <string>Para perceber o mouse na borda da tela e devolvê-lo ao outro computador.</string>
+  <string>To notice the cursor at the edge of the screen and give it back to the other device.</string>
 </dict>
 </plist>
 EOF
