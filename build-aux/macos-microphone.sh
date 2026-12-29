@@ -12,6 +12,7 @@ id=io.github.rodrigoalbe.LanMouse.Microphone
 
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
+icon=$(cd "$(dirname "$0")" && pwd)/lan-mouse.ico
 src=$(mktemp -d)
 trap 'rm -rf "$src"' EXIT
 git clone --quiet https://github.com/ExistentialAudio/BlackHole.git "$src/BlackHole"
@@ -24,6 +25,9 @@ sed -i '' -E 's/= (kCanBeDefault(System)?Device);/= inObjectID == kObjectID_Devi
 sed -i '' "s/e395c745-4eea-4d94-bb92-46224221047c/6d1f5b1e-0c0e-4b7e-9d53-5b7e2f4a9c31/g" BlackHole/BlackHole.plist
 
 # a header, as names with spaces do not survive the command line of xcodebuild
+# the name and the logo of BlackHole are not for modified versions
+sed -i '' -E 's/CFSTR\("BlackHole( Box)?"\)/CFSTR("Lan Mouse\1")/' BlackHole/BlackHole.c
+sips -s format icns "$icon" --out BlackHole/BlackHole.icns > /dev/null
 cat > "$src/names.h" <<EOF
 #define kDriver_Name "LanMouseMicrophone"
 #define kHas_Driver_Name_Format false
@@ -40,8 +44,9 @@ cat > "$src/names.h" <<EOF
 EOF
 xcodebuild -quiet -project BlackHole.xcodeproj -target BlackHole -configuration Release \
     CONFIGURATION_BUILD_DIR="$src/build" PRODUCT_BUNDLE_IDENTIFIER="$id" \
+    PRODUCT_NAME=LanMouseMicrophone \
     OTHER_CFLAGS="-include $src/names.h" \
     CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=
-ditto --noextattr --norsrc "$src/build/BlackHole.driver" "$out/LanMouseMicrophone.driver"
+ditto --noextattr --norsrc "$src/build/LanMouseMicrophone.driver" "$out/LanMouseMicrophone.driver"
 codesign --verify --strict "$out/LanMouseMicrophone.driver"
 echo "$out/LanMouseMicrophone.driver"

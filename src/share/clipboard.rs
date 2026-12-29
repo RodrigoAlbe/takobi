@@ -148,6 +148,11 @@ pub(crate) fn watch(tx: UnboundedSender<()>) {
     thread::Builder::new()
         .name("clipboard-watch".into())
         .spawn(move || {
+            // without X11 only this fails, `start_watch` would panic
+            if let Err(e) = ClipboardContext::new() {
+                log::warn!("cannot watch the clipboard: {e}");
+                return;
+            }
             let mut watcher = match ClipboardWatcherContext::new() {
                 Ok(w) => w,
                 Err(e) => {

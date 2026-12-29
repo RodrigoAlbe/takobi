@@ -5,14 +5,16 @@ A fork of [Lan Mouse](https://github.com/feschber/lan-mouse) by Ferdinand Schobe
 - **On/off button** in the macOS menu bar and the Windows notification area, in English and Portuguese ([more](#menu-bar--notification-area-app))
 - **Sound**: what the Mac plays comes out of the headset of the PC
 - **Microphone**: programs on the Mac can use the headset microphone of the PC, which is only on while one of them listens
-- **Keys on bad Wi-Fi**: keys and clicks are repeated until they are acknowledged, so none is lost or stays pressed (offered to Lan Mouse in [#609](https://github.com/feschber/lan-mouse/pull/609))
-- **Copy and paste** of text and files, based on [#555](https://github.com/feschber/lan-mouse/pull/555) by Mayank Bansal, and an option that makes Ctrl+C and Ctrl+V work on the Mac
+- **Keys on bad Wi-Fi**: keys and clicks are repeated until they are acknowledged, so a lost packet no longer swallows a key or leaves it pressed (offered to Lan Mouse in [#609](https://github.com/feschber/lan-mouse/pull/609))
+- **Copy and paste** of text, and of files if you turn that on, based on [#555](https://github.com/feschber/lan-mouse/pull/555) by Mayank Bansal, and an option that makes Ctrl+C and Ctrl+V work on the Mac
 
 ## Before you try it
-- We use it every day with one Mac (Apple silicon, macOS 27) and one Windows PC. On Linux it only compiles; sound, microphone and the button do not exist there.
+- We use it with one Mac (Apple silicon, macOS 27) and one Windows PC. On Linux it compiles and passes its tests, but nobody has used it there; sound, microphone and the button do not exist on Linux.
+- The app needs macOS 14.4 or newer.
+- What we merged from Lan Mouse on 29 December 2026 has only run in tests so far, not yet between two computers.
 - Sound only goes from a Mac to Windows, the microphone only from Windows to a Mac.
 - There are no downloads, you build it yourself. macOS therefore asks for the permissions again after every build.
-- It connects to the original Lan Mouse as well, but needs this version on both devices for everything listed above.
+- It also connects to the original Lan Mouse 0.12, but needs this version on both devices for everything listed above.
 
 ## Build and install
 You need [Rust](https://rustup.rs) and a copy of this repository. The commands run in its directory.
@@ -60,7 +62,7 @@ hostname = "my-mac.local"
 activate_on_startup = true
 ```
 
-Turn Lan Mouse off and on again after a change of `sound`, `microphone` or `ctrl_as_cmd`. All settings are explained [below](#configuration-1).
+Turn Lan Mouse off and on again after a change of `sound`, `microphone` or `ctrl_as_cmd`. To copy files as well, add `file_transfer = true` on both. All settings are explained [below](#configuration-1).
 
 ### Microphone driver
 Programs on the Mac see the microphone of the PC through a virtual one. It is [BlackHole](https://github.com/ExistentialAudio/BlackHole) by Existential Audio (GPL-3.0) under another name, and building it takes Xcode:
@@ -413,7 +415,7 @@ under the "Incoming Connections" section.
 The fingerprint for authorization can be found under the general section of your *local* device.
 It is of the form "aa:bb:cc:..."
 
-Authorized devices can be persisted using the configuration file (see [Configuration](#configuration)).
+Authorized devices can be persisted using the configuration file (see [Configuration](#configuration-1)).
 
 If the device still can not be entered, make sure you have UDP port `4242` (or the one selected) opened up in your firewall.
 Clipboard and file sharing use TCP on the same port; it is enough if one of
@@ -517,8 +519,8 @@ sound = true
 # only on while one of them listens. Has to be enabled on both devices. The Mac needs
 # a driver, see `build-aux/macos-microphone.sh` (defaults to false)
 microphone = true
-# Ctrl of a connected keyboard acts as Cmd on this Mac, so that Ctrl+C and Ctrl+V
-# copy and paste, and its Windows key as Control (defaults to false)
+# Ctrl of the keyboard of a connected Windows device acts as Cmd on this Mac, so that
+# Ctrl+C and Ctrl+V copy and paste, and the Windows key as Control (defaults to false)
 ctrl_as_cmd = false
 # copied files larger than this in total (MiB) are not sent (defaults to 2048)
 file_auto_limit_mb = 2048
