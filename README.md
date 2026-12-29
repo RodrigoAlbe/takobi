@@ -555,3 +555,23 @@ The file name has to sort before `73-seat-late.rules`, otherwise `uaccess` has n
 - `windows`: Backend for input capture on Windows.
 - `macos`: Backend for input capture on MacOS.
 - `x11`: TODO (not yet supported)
+
+## Client hooks
+
+`enter_hook` runs once a client acknowledges that it was entered, `leave_hook`
+when it is left again. Neither runs for a client that can not be reached.
+
+Hooks run one after the other, in the order in which clients are entered and
+left, so a `leave_hook` does not overtake a slow `enter_hook`. A hook that fails
+does not prevent later hooks from running. Input is never held up by hooks.
+
+A hook that is still running after one second is not stopped, but later hooks no
+longer wait for it. To keep a program running while a client is entered, start it
+in the background, so that later hooks do not have to wait at all:
+
+```toml
+enter_hook = "my-program &"
+leave_hook = "pkill my-program"
+```
+
+Hooks that are still waiting when the daemon exits are not run.

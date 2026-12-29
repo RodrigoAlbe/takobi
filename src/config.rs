@@ -1,7 +1,7 @@
 use crate::capture_test::TestCaptureArgs;
 use crate::emulation_test::TestEmulationArgs;
 use clap::{Parser, Subcommand, ValueEnum};
-use notify::event::ModifyKind;
+use notify::event::{ModifyKind, RenameMode};
 use notify::{EventKind, RecommendedWatcher, Watcher};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -79,6 +79,8 @@ struct ConfigToml {
     /// let the programs on this Mac use the microphone of a connected device, or
     /// let a connected Mac use the one of this device (default: false)
     microphone: Option<bool>,
+    /// Ctrl of a connected keyboard acts as Cmd on this Mac (default: false)
+    ctrl_as_cmd: Option<bool>,
     /// largest total size, in MiB, of copied files that are sent automatically
     file_auto_limit_mb: Option<u64>,
     /// where received files are stored (default: Downloads/Lan Mouse)
@@ -466,13 +468,13 @@ impl Config {
         loop {
             let event = self.watch_rx.recv().await.expect("channel closed");
             let event = event.expect("filesystem event");
+            // `Name` is a new file renamed over the config, as many editors save it
             if event.paths.contains(&self.config_path)
                 && matches!(
                     event.kind,
                     EventKind::Create(_)
                         | EventKind::Modify(ModifyKind::Data(_))
-                        // editors that save to a temporary file and rename it
-                        | EventKind::Modify(ModifyKind::Name(_))
+                        | EventKind::Modify(ModifyKind::Name(RenameMode::To | RenameMode::Any))
                         | EventKind::Remove(_)
                 )
                 && self.read_from_disk()?
@@ -574,6 +576,14 @@ impl Config {
             .unwrap_or(false)
     }
 
+    /// whether Ctrl of a connected keyboard acts as Cmd, and the Windows key as Control
+    pub fn ctrl_as_cmd(&self) -> bool {
+        self.config_toml
+            .as_ref()
+            .and_then(|c| c.ctrl_as_cmd)
+            .unwrap_or(false)
+    }
+
     /// use the microphone of a connected device on this Mac, or let a Mac use this one
     pub fn microphone_enabled(&self) -> bool {
         self.config_toml
@@ -608,12 +618,10 @@ impl Config {
 
     /// set configured clients
     pub fn set_clients(&mut self, clients: Vec<ConfigClient>) {
-        if clients.is_empty() {
-            return;
-        }
         if self.config_toml.is_none() {
             self.config_toml = Some(Default::default());
         }
+        // an empty list has to be stored too, otherwise removed clients come back
         self.config_toml.as_mut().expect("config").clients =
             Some(clients.into_iter().map(|c| c.into()).collect::<Vec<_>>());
     }
@@ -703,6 +711,45 @@ impl Config {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn config_is_reloaded_when_replaced_by_rename() {
+        let dir = env::temp_dir().join(format!("lan-mouse-reload-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let config_path = dir.join(CONFIG_FILE_NAME);
+        let new_path = dir.join("config.toml.new");
+        fs::write(&config_path, "port = 4242\n").unwrap();
+        fs::write(&new_path, "port = 4243\n").unwrap();
+
+        let (tx, watch_rx) = tokio::sync::mpsc::channel(16);
+        let watcher = RecommendedWatcher::new(
+            move |res| {
+                let _ = tx.blocking_send(res);
+            },
+            notify::Config::default(),
+        )
+        .unwrap();
+        let mut config = Config {
+            args: Args::parse_from(["lan-mouse"]),
+            cert_path: PathBuf::new(),
+            config_path: config_path.clone(),
+            config_dir: dir.clone(),
+            config_toml: Some(toml::from_str("port = 4242\n").unwrap()),
+            watcher,
+            watch_rx,
+        };
+        config.watch().unwrap();
+
+        fs::rename(&new_path, &config_path).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), config.changed())
+            .await
+            .expect("config not reloaded")
+            .unwrap();
+
+        assert_eq!(config.port(), 4243);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn authorized_fingerprints_ignore_case() {
         let config_toml =
@@ -726,5 +773,28 @@ mod tests {
             config.authorized_fingerprints(),
             HashMap::from([("bc:05:ab:7a".to_string(), "laptop".to_string())])
         );
+    }
+
+    #[test]
+    fn removing_the_last_client_is_saved() {
+        let config_toml = toml::from_str("[[clients]]\nhostname = \"iridium\"\n").unwrap();
+        let (_tx, watch_rx) = tokio::sync::mpsc::channel(1);
+        let mut config = Config {
+            args: Args::parse_from(["lan-mouse"]),
+            cert_path: PathBuf::new(),
+            config_path: PathBuf::new(),
+            config_dir: PathBuf::new(),
+            config_toml: Some(config_toml),
+            watcher: RecommendedWatcher::new(
+                |_: notify::Result<notify::Event>| {},
+                notify::Config::default(),
+            )
+            .unwrap(),
+            watch_rx,
+        };
+
+        config.set_clients(Vec::new());
+
+        assert!(config.clients().is_empty());
     }
 }

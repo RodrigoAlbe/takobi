@@ -26,6 +26,7 @@ use webrtc_util::{Conn, Error, conn::Listener};
 
 use crate::{
     audio::{self, Audio},
+    connect::padded,
     crypto,
     latency::Silence,
     reliable::Inbox,
@@ -325,7 +326,7 @@ async fn receive(
             let _ = conn.send(&inbox.acknowledgement()).await;
             continue;
         }
-        let event: [u8; MAX_EVENT_SIZE] = *b.first_chunk().expect("larger than an event");
+        let event = padded(&b[..len]);
         match event.try_into() {
             Ok(event) => {
                 let msg = ListenEvent::Msg {

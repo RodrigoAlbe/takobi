@@ -78,6 +78,7 @@ pub struct Service {
     /// triggered once the frontend reported its window id (or that it has none);
     /// a token instead of `Notify` so the signal is not lost if it arrives early
     notify_window_id: Option<CancellationToken>,
+    hooks: HookCommands,
 }
 
 #[derive(Debug)]
@@ -204,6 +205,7 @@ impl Service {
             listener,
             Arc::clone(&emulation_window_id),
             notify_window_id.clone(),
+            config.ctrl_as_cmd(),
         );
 
         // create dns resolver
@@ -231,6 +233,7 @@ impl Service {
             capture_window_id,
             emulation_window_id,
             notify_window_id,
+            hooks: HookCommands::default(),
         };
         Ok(service)
     }
@@ -261,6 +264,9 @@ impl Service {
                 close_requested.cancel();
             });
         }
+        // waiting anew after each event could miss the signal
+        let ctrl_c = signal::ctrl_c();
+        tokio::pin!(ctrl_c);
 
         loop {
             tokio::select! {
@@ -270,7 +276,7 @@ impl Service {
                 event = self.capture.event() => self.handle_capture_event(event),
                 event = self.resolver.event() => self.handle_resolver_event(event),
                 _ = self.config.changed() => self.handle_config_change(),
-                r = signal::ctrl_c() => break r.expect("failed to wait for CTRL+C"),
+                r = &mut ctrl_c => break r.expect("failed to wait for CTRL+C"),
                 _ = close_requested.cancelled() => {
                     log::info!("asked to exit");
                     break;
@@ -343,10 +349,12 @@ impl Service {
                 self.save_config();
             }
             FrontendRequest::UpdateEnterHook(handle, enter_hook) => {
-                self.update_enter_hook(handle, enter_hook)
+                self.update_enter_hook(handle, enter_hook);
+                self.save_config();
             }
             FrontendRequest::UpdateLeaveHook(handle, leave_hook) => {
-                self.update_leave_hook(handle, leave_hook)
+                self.update_leave_hook(handle, leave_hook);
+                self.save_config();
             }
             FrontendRequest::SaveConfiguration => self.save_config(),
             FrontendRequest::WindowIdentifier(handle) => {
@@ -767,13 +775,48 @@ impl Service {
         self.notify_frontend(event);
     }
 
-    fn spawn_hook_command(&self, handle: ClientHandle, kind: HookKind) {
+    fn spawn_hook_command(&mut self, handle: ClientHandle, kind: HookKind) {
         let cmd = match kind {
             HookKind::Enter => self.client_manager.get_enter_cmd(handle),
             HookKind::Leave => self.client_manager.get_leave_cmd(handle),
         };
         let Some(cmd) = cmd else { return };
-        tokio::task::spawn_local(async move {
+        self.hooks.spawn(handle, kind, cmd);
+    }
+}
+
+/// how long later hooks wait for a hook to exit
+const HOOK_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// Runs hooks one after the other, in the order they were spawned.
+struct HookCommands {
+    last: Option<tokio::task::JoinHandle<()>>,
+    /// A hook that takes longer keeps running, but does not hold up later hooks:
+    /// a leave hook may be what stops the program started by an enter hook.
+    timeout: Duration,
+}
+
+impl Default for HookCommands {
+    fn default() -> Self {
+        Self {
+            last: None,
+            timeout: HOOK_TIMEOUT,
+        }
+    }
+}
+
+impl HookCommands {
+    fn spawn(&mut self, handle: ClientHandle, kind: HookKind, cmd: String) {
+        // Capture the predecessor before spawning so execution follows event order,
+        // including leave/enter transitions between different clients.
+        let previous = self.last.take();
+        let timeout = self.timeout;
+        self.last = Some(tokio::task::spawn_local(async move {
+            if let Some(previous) = previous {
+                if let Err(e) = previous.await {
+                    log::warn!("previous hook task failed: {e}");
+                }
+            }
             log::info!("spawning {kind} hook for client {handle}");
             let mut command = Command::new("sh");
             command.arg("-c").arg(cmd.as_str());
@@ -791,17 +834,36 @@ impl Service {
                     return;
                 }
             };
-            match child.wait().await {
-                Ok(s) => {
-                    if s.success() {
-                        log::info!("{kind} hook for client {handle} ({cmd}) exited successfully");
-                    } else {
-                        log::warn!("{kind} hook for client {handle} ({cmd}) exited with {s}");
-                    }
+            match tokio::time::timeout(timeout, child.wait()).await {
+                Ok(status) => log_hook_exit(handle, kind, &cmd, status),
+                Err(_) => {
+                    log::warn!(
+                        "{kind} hook for client {handle} ({cmd}) is still running after {timeout:?}, \
+                         no longer waiting for it. Add `&` to the command if it is meant to keep running."
+                    );
+                    // still log its exit
+                    tokio::task::spawn_local(async move {
+                        let status = child.wait().await;
+                        log_hook_exit(handle, kind, &cmd, status);
+                    });
                 }
-                Err(e) => log::warn!("{kind} hook for client {handle} ({cmd}): {e}"),
             }
-        });
+        }));
+    }
+}
+
+fn log_hook_exit(
+    handle: ClientHandle,
+    kind: HookKind,
+    cmd: &str,
+    status: io::Result<std::process::ExitStatus>,
+) {
+    match status {
+        Ok(s) if s.success() => {
+            log::info!("{kind} hook for client {handle} ({cmd}) exited successfully")
+        }
+        Ok(s) => log::warn!("{kind} hook for client {handle} ({cmd}) exited with {s}"),
+        Err(e) => log::warn!("{kind} hook for client {handle} ({cmd}): {e}"),
     }
 }
 
@@ -817,5 +879,117 @@ impl std::fmt::Display for HookKind {
             HookKind::Enter => f.write_str("enter"),
             HookKind::Leave => f.write_str("leave"),
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod hook_tests {
+    use super::*;
+    use std::{
+        fs,
+        path::PathBuf,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
+
+    fn hook_commands(timeout: Duration) -> HookCommands {
+        HookCommands {
+            last: None,
+            timeout,
+        }
+    }
+
+    /// long enough to never be reached, even on a busy machine
+    const NO_TIMEOUT: Duration = Duration::from_secs(60);
+
+    struct Output(PathBuf);
+
+    impl Output {
+        fn new() -> Self {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "lan-mouse-hooks-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+
+        fn command(&self, body: &str) -> String {
+            format!("{} >> '{}'", body, self.0.join("events").display())
+        }
+
+        fn read(&self) -> String {
+            fs::read_to_string(self.0.join("events")).unwrap()
+        }
+    }
+
+    impl Drop for Output {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[tokio::test]
+    async fn leave_waits_for_slow_enter() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let output = Output::new();
+                let mut hooks = hook_commands(NO_TIMEOUT);
+                hooks.spawn(
+                    0,
+                    HookKind::Enter,
+                    output.command("sleep 0.2; printf enter"),
+                );
+                hooks.spawn(0, HookKind::Leave, output.command("printf leave"));
+                hooks.last.take().unwrap().await.unwrap();
+                assert_eq!(output.read(), "enterleave");
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn failed_hook_does_not_skip_later_hooks_across_clients() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let output = Output::new();
+                let mut hooks = hook_commands(NO_TIMEOUT);
+                hooks.spawn(0, HookKind::Enter, "exit 1".into());
+                hooks.spawn(
+                    0,
+                    HookKind::Leave,
+                    output.command("sleep 0.2; printf leave0"),
+                );
+                hooks.spawn(1, HookKind::Enter, output.command("printf enter1"));
+                hooks.spawn(1, HookKind::Leave, output.command("printf leave1"));
+                hooks.last.take().unwrap().await.unwrap();
+                assert_eq!(output.read(), "leave0enter1leave1");
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn long_running_hook_does_not_block_later_hooks() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let output = Output::new();
+                let dir = output.0.display();
+                let mut hooks = hook_commands(Duration::from_millis(50));
+                // only exits once the leave hook ran (or the test is over)
+                hooks.spawn(
+                    0,
+                    HookKind::Enter,
+                    format!("while [ -d '{dir}' ] && [ ! -e '{dir}/events' ]; do sleep 0.05; done"),
+                );
+                hooks.spawn(0, HookKind::Leave, output.command("printf leave"));
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    while !output.0.join("events").exists() {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                })
+                .await
+                .expect("leave hook did not run");
+            })
+            .await;
     }
 }

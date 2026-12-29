@@ -308,6 +308,15 @@ struct Connection {
     round_trip: RefCell<RoundTrip>,
 }
 
+/// Older peers may send shorter events than we expect. What is missing must not
+/// be taken from the previous datagram.
+pub(crate) fn padded(datagram: &[u8]) -> [u8; MAX_EVENT_SIZE] {
+    let mut event = [0; MAX_EVENT_SIZE];
+    let len = datagram.len().min(MAX_EVENT_SIZE);
+    event[..len].copy_from_slice(&datagram[..len]);
+    event
+}
+
 impl Connection {
     /// Uses the connection until it fails or is no longer wanted. All that uses it
     /// ends at once, or it would compete with its successor.
@@ -404,7 +413,7 @@ impl Connection {
             {
                 continue;
             }
-            let event: [u8; MAX_EVENT_SIZE] = *buf.first_chunk().expect("larger than an event");
+            let event = padded(&buf[..len]);
             match event.try_into() {
                 Ok(event) => {
                     log::trace!("{addr} <==<==<== {event}");
@@ -609,6 +618,14 @@ mod tests {
         .await;
     }
 
+    #[test]
+    fn short_datagram_is_padded_with_zeros() {
+        assert_eq!(padded(&[0xff; MAX_EVENT_SIZE + 1]), [0xff; MAX_EVENT_SIZE]);
+        let mut expected = [0; MAX_EVENT_SIZE];
+        expected[..2].copy_from_slice(&[1, 2]);
+        assert_eq!(padded(&[1, 2]), expected);
+    }
+
     /// The next change of whether a device is connected.
     async fn next_connected(emulation: &mut Emulation) -> bool {
         let change = async {
@@ -631,7 +648,7 @@ mod tests {
             let cert = certificate();
             let (port, listener) = listen(&cert).await;
             let dummy = Some(input_emulation::Backend::Dummy);
-            let mut emulation = Emulation::new(dummy, listener, Default::default(), None);
+            let mut emulation = Emulation::new(dummy, listener, Default::default(), None, false);
             let addr = SocketAddr::new(LOCALHOST, port);
             let (conn, _) = connect(addr, cert.clone(), authorized(&cert))
                 .await
@@ -655,7 +672,7 @@ mod tests {
             let cert = certificate();
             let (port, listener) = listen(&cert).await;
             let dummy = Some(input_emulation::Backend::Dummy);
-            let _emulation = Emulation::new(dummy, listener, Default::default(), None);
+            let _emulation = Emulation::new(dummy, listener, Default::default(), None, false);
             let clients = ClientManager::default();
             let handle = add_client(&clients, port);
             let trusted = authorized(&cert);
