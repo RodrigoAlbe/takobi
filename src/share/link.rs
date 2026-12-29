@@ -92,13 +92,18 @@ struct Link {
 #[derive(Clone)]
 pub(crate) struct Links {
     inner: Rc<RefCell<HashMap<Fingerprint, Link>>>,
+    authorized: Arc<RwLock<HashMap<String, String>>>,
 }
 
 impl Links {
+    /// Links to devices that are still authorized: that may have changed since
+    /// the link was made.
     pub(crate) fn senders(&self) -> Vec<(Fingerprint, LinkSender)> {
+        let authorized = self.authorized.read().expect("lock");
         self.inner
             .borrow()
             .iter()
+            .filter(|(fp, _)| authorized.contains_key(*fp))
             .map(|(fp, l)| (fp.clone(), l.sender.clone()))
             .collect()
     }
@@ -273,11 +278,12 @@ pub(crate) async fn start(
     authorized: Arc<RwLock<HashMap<String, String>>>,
     client_manager: ClientManager,
 ) -> io::Result<(Links, Receiver<LinkEvent>)> {
-    let (acceptor, connector) = tls_configs(&cert, authorized).map_err(io::Error::other)?;
+    let (acceptor, connector) = tls_configs(&cert, authorized.clone()).map_err(io::Error::other)?;
     let my_fp = crypto::certificate_fingerprint(&cert);
     let (events, events_rx) = mpsc::channel(EVENT_QUEUE);
     let links = Links {
         inner: Default::default(),
+        authorized,
     };
     let state = Rc::new(State {
         links: links.clone(),

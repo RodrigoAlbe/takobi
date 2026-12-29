@@ -1,0 +1,30 @@
+[package]
+name = "lan-mouse-tray"
+description = "Menu bar / notification area app that turns lan-mouse on and off"
+version = "0.4.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/feschber/lan-mouse"
+
+[package.metadata.release]
+tag = false
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+lan-mouse-ipc = { path = "../lan-mouse-ipc", version = "0.4.0" }
+tao = { version = "0.38", default-features = false }
+tray-icon = { version = "0.29", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+input-capture = { path = "../input-capture", version = "0.5.0", default-features = false }
+objc2-service-management = "0.3.2"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+] }
+
+[build-dependencies]
+winresource = "0.1.34"

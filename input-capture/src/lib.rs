@@ -16,6 +16,12 @@ pub use error::{CaptureCreationError, CaptureError, InputCaptureError};
 
 pub mod error;
 
+mod priority;
+pub use priority::prioritize_thread;
+
+#[cfg(target_os = "macos")]
+pub use macos::{missing_permission, prompt_for_permissions};
+
 #[cfg(libei)]
 mod libei;
 

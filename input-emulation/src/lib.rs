@@ -206,7 +206,8 @@ impl InputEmulation {
             Backend::Windows,
             #[cfg(target_os = "macos")]
             Backend::MacOs,
-            Backend::Dummy,
+            // not the dummy: it accepts input and drops it, so the peer's cursor
+            // would vanish at the edge of its screen
         ] {
             match Self::with_backend(backend, window_identifier.clone()).await {
                 Ok(b) => {

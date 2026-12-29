@@ -7,6 +7,7 @@ members = [
     "lan-mouse-cli",
     "lan-mouse-gtk",
     "lan-mouse-proto",
+    "lan-mouse-tray",
     "xtask",
 ]
 
@@ -77,15 +78,26 @@ notify = "8.2.0"
 libc = "0.2.148"
 
 [target.'cfg(windows)'.dependencies]
+cpal = { version = "0.18", features = ["realtime"] }
 windows = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_NetworkManagement_QoS",
+    "Win32_Networking_WinSock",
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
     "Win32_System_LibraryLoader",
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+cpal = "0.18"
+objc2 = "0.6"
+objc2-core-audio = "0.3.2"
+objc2-core-audio-types = "0.3.2"
+objc2-core-foundation = "0.3.2"
+objc2-foundation = "0.3.2"
 
 [features]
 default = [
@@ -111,6 +123,9 @@ wlroots_emulation = ["input-emulation/wlroots"]
 x11_emulation = ["input-emulation/x11"]
 rdp_emulation = ["input-emulation/remote_desktop_portal"]
 uinput_emulation = ["input-emulation/uinput"]
+
+[dev-dependencies]
+async-trait = "0.1.95"
 
 [package.metadata.bundle]
 name = "Lan Mouse"

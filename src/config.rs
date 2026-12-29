@@ -71,8 +71,14 @@ struct ConfigToml {
     authorized_fingerprints: Option<HashMap<String, String>>,
     /// share the clipboard with connected devices (default: true)
     clipboard: Option<bool>,
-    /// send files copied to the clipboard to connected devices (default: true)
+    /// send files copied to the clipboard to connected devices (default: false)
     file_transfer: Option<bool>,
+    /// play the sound of a connected Mac on this device, or let connected
+    /// devices play the sound of this Mac (default: false)
+    sound: Option<bool>,
+    /// let the programs on this Mac use the microphone of a connected device, or
+    /// let a connected Mac use the one of this device (default: false)
+    microphone: Option<bool>,
     /// largest total size, in MiB, of copied files that are sent automatically
     file_auto_limit_mb: Option<u64>,
     /// where received files are stored (default: Downloads/Lan Mouse)
@@ -109,6 +115,11 @@ struct Args {
     /// used internally
     #[arg(long, hide = true)]
     pub(crate) wait_for_window: bool,
+
+    /// exit once stdin is closed
+    /// used internally, so that we do not outlive the app that started us
+    #[arg(long, hide = true)]
+    exit_on_eof: bool,
 
     /// non-default config file location
     #[arg(short, long)]
@@ -384,6 +395,8 @@ impl Config {
             .config
             .clone()
             .unwrap_or(default_path()?.join(CONFIG_FILE_NAME));
+        // file system events carry absolute paths
+        let config_path = std::path::absolute(config_path)?;
         let config_dir = config_path
             .parent()
             .expect("config directory")
@@ -458,6 +471,8 @@ impl Config {
                     event.kind,
                     EventKind::Create(_)
                         | EventKind::Modify(ModifyKind::Data(_))
+                        // editors that save to a temporary file and rename it
+                        | EventKind::Modify(ModifyKind::Name(_))
                         | EventKind::Remove(_)
                 )
                 && self.read_from_disk()?
@@ -519,6 +534,10 @@ impl Config {
         self.args.wait_for_window
     }
 
+    pub fn exit_on_eof(&self) -> bool {
+        self.args.exit_on_eof
+    }
+
     /// list of configured clients
     pub fn clients(&self) -> Vec<ConfigClient> {
         self.config_toml
@@ -544,7 +563,23 @@ impl Config {
         self.config_toml
             .as_ref()
             .and_then(|c| c.file_transfer)
-            .unwrap_or(true)
+            .unwrap_or(false)
+    }
+
+    /// play the sound of a connected Mac, or let others play the sound of this one
+    pub fn sound_enabled(&self) -> bool {
+        self.config_toml
+            .as_ref()
+            .and_then(|c| c.sound)
+            .unwrap_or(false)
+    }
+
+    /// use the microphone of a connected device on this Mac, or let a Mac use this one
+    pub fn microphone_enabled(&self) -> bool {
+        self.config_toml
+            .as_ref()
+            .and_then(|c| c.microphone)
+            .unwrap_or(false)
     }
 
     /// largest total size, in bytes, of copied files sent automatically

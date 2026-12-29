@@ -244,6 +244,7 @@ fn start_routine(
     event_tx: Sender<(Position, CaptureEvent)>,
     request_buffer: Arc<Mutex<Vec<ClientUpdate>>>,
 ) {
+    crate::prioritize_thread();
     EVENT_TX.replace(Some(event_tx));
 
     /* force creation of the message queue before publishing the thread id,

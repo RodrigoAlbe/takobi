@@ -14,9 +14,6 @@ pub(crate) const MAX_BODY: u64 = 128 * 1024 * 1024;
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ClipKind {
     Text,
-    Html,
-    Rtf,
-    Png,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]

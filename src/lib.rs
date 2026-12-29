@@ -1,3 +1,4 @@
+mod audio;
 mod capture;
 pub mod capture_test;
 pub mod client;
@@ -9,8 +10,10 @@ mod crypto;
 mod dns;
 mod emulation;
 pub mod emulation_test;
+mod latency;
 mod listen;
 #[cfg(windows)]
 pub mod logging;
+mod reliable;
 pub mod service;
 mod share;

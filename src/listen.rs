@@ -14,6 +14,7 @@ use thiserror::Error;
 use tokio::{
     sync::Mutex as AsyncMutex,
     task::{JoinHandle, spawn_local},
+    time::timeout,
 };
 use webrtc_dtls::{
     config::{ClientAuthType::RequireAnyClientCert, Config, ExtendedMasterSecretType},
@@ -23,7 +24,12 @@ use webrtc_dtls::{
 };
 use webrtc_util::{Conn, Error, conn::Listener};
 
-use crate::crypto;
+use crate::{
+    audio::{self, Audio},
+    crypto,
+    latency::Silence,
+    reliable::Inbox,
+};
 
 #[derive(Error, Debug)]
 pub enum ListenerCreationError {
@@ -34,6 +40,10 @@ pub enum ListenerCreationError {
 }
 
 type ArcConn = Arc<dyn Conn + Send + Sync>;
+
+/// Peers send several pings per second. Short outages must not end the connection,
+/// as setting up a new one takes longer.
+const PEER_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub(crate) enum ListenEvent {
     Msg {
@@ -71,6 +81,7 @@ impl LanMouseListener {
         port: u16,
         cert: Certificate,
         authorized_keys: Arc<RwLock<HashMap<String, String>>>,
+        audio: Audio,
     ) -> Result<Self, ListenerCreationError> {
         let (listen_tx, listen_rx) = channel();
         let (request_port_change, mut request_port_change_rx) = channel();
@@ -149,7 +160,7 @@ impl LanMouseListener {
                                 let fingerprint = crypto::generate_fingerprint(cert);
                                 let handle = emulation_handle(&fingerprint);
                                 listen_tx.send(ListenEvent::Accept { addr, handle, fingerprint }).expect("channel closed");
-                                spawn_local(read_loop(conns_clone.clone(), addr, handle, conn, listen_tx.clone()));
+                                spawn_local(read_loop(conns_clone.clone(), addr, handle, conn, listen_tx.clone(), audio.clone()));
                             },
                             Err(e) => {
                                 if let Error::Std(ref e) = e {
@@ -229,22 +240,11 @@ impl LanMouseListener {
     }
 
     pub(crate) async fn get_certificate_fingerprint(&self, addr: SocketAddr) -> Option<String> {
-        if let Some(conn) = self
-            .conns
-            .lock()
-            .await
-            .iter()
-            .find(|(a, _)| *a == addr)
-            .map(|(_, c)| c.clone())
-        {
-            let conn: &DTLSConn = conn.as_any().downcast_ref().expect("dtls conn");
-            let certs = conn.connection_state().await.peer_certificates;
-            let cert = certs.first()?;
-            let fingerprint = crypto::generate_fingerprint(cert);
-            Some(fingerprint)
-        } else {
-            None
-        }
+        let conn = {
+            let conns = self.conns.lock().await;
+            conns.iter().find(|(a, _)| *a == addr)?.1.clone()
+        };
+        peer_fingerprint(&conn).await
     }
 }
 
@@ -257,6 +257,12 @@ impl Stream for LanMouseListener {
     ) -> std::task::Poll<Option<Self::Item>> {
         self.listen_rx.poll_next_unpin(cx)
     }
+}
+
+pub(crate) async fn peer_fingerprint(conn: &ArcConn) -> Option<String> {
+    let conn: &DTLSConn = conn.as_any().downcast_ref()?;
+    let certs = conn.connection_state().await.peer_certificates;
+    Some(crypto::generate_fingerprint(certs.first()?))
 }
 
 /// The first 8 bytes of the peer's certificate fingerprint. Unlike its address,
@@ -276,18 +282,64 @@ async fn read_loop(
     handle: EmulationHandle,
     conn: ArcConn,
     dtls_tx: Sender<ListenEvent>,
+    audio: Audio,
 ) -> Result<(), Error> {
-    let mut b = [0u8; MAX_EVENT_SIZE];
+    tokio::select! {
+        _ = receive(addr, handle, &conn, &dtls_tx, &audio) => {}
+        _ = audio.ask(&conn) => {}
+    }
+    log::info!("dtls client disconnected {addr:?}");
+    conns.lock().await.retain(|(_, c)| !Arc::ptr_eq(c, &conn));
+    let _ = conn.close().await;
+    Ok(())
+}
 
-    while conn.recv(&mut b).await.is_ok() {
-        match b.try_into() {
-            Ok(event) => dtls_tx
-                .send(ListenEvent::Msg {
+async fn receive(
+    addr: SocketAddr,
+    handle: EmulationHandle,
+    conn: &ArcConn,
+    dtls_tx: &Sender<ListenEvent>,
+    audio: &Audio,
+) {
+    let mut b = [0u8; audio::MAX_PACKET_SIZE];
+    let mut inbox = Inbox::default();
+    let mut silence = Silence::new();
+
+    // a peer that disappears without a word stops its pings
+    while let Ok(Ok(len)) = timeout(PEER_TIMEOUT, conn.recv(&mut b)).await {
+        silence.end(addr);
+        if audio.receive(&b[..len], addr, conn) {
+            continue;
+        }
+        if let Some(events) = inbox.receive(&b[..len]) {
+            for event in events {
+                let msg = ListenEvent::Msg {
                     event,
                     addr,
                     handle,
-                })
-                .expect("channel closed"),
+                };
+                if dtls_tx.send(msg).is_err() {
+                    return; // we are exiting
+                }
+            }
+            let _ = conn.send(&inbox.acknowledgement()).await;
+            continue;
+        }
+        let event: [u8; MAX_EVENT_SIZE] = *b.first_chunk().expect("larger than an event");
+        match event.try_into() {
+            Ok(event) => {
+                let msg = ListenEvent::Msg {
+                    event,
+                    addr,
+                    handle,
+                };
+                if dtls_tx.send(msg).is_err() {
+                    return; // we are exiting
+                }
+                if event == ProtoEvent::Ping {
+                    let _ = conn.send(&inbox.acknowledgement()).await;
+                }
+            }
             Err(e) => {
                 // Skip the malformed/unknown datagram and keep
                 // listening. Each DTLS recv returns one full
@@ -302,19 +354,38 @@ async fn read_loop(
             }
         }
     }
-    log::info!("dtls client disconnected {addr:?}");
-    let mut conns = conns.lock().await;
-    let index = conns
-        .iter()
-        .position(|(a, _)| *a == addr)
-        .expect("connection not found");
-    conns.remove(index);
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::reliable::Outbox;
+    use std::time::Instant;
+    use tokio::net::UdpSocket;
+
+    #[tokio::test]
+    async fn events_received_while_exiting_are_ignored() {
+        let socket = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+        let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let addr = peer.local_addr().unwrap();
+        socket.connect(addr).await.unwrap();
+        peer.connect(socket.local_addr().unwrap()).await.unwrap();
+
+        let (event, len): ([u8; MAX_EVENT_SIZE], usize) = ProtoEvent::Ping.into();
+        let mut outbox = Outbox::default();
+        outbox.acknowledge(&Inbox::default().acknowledgement());
+        let reliable = outbox.push(ProtoEvent::Leave(0), Instant::now()).unwrap();
+
+        let (tx, _) = channel();
+        let conn: ArcConn = socket;
+        for packet in [&event[..len], &reliable[..]] {
+            peer.send(packet).await.unwrap();
+            let audio = Audio::default();
+            timeout(Duration::from_secs(1), receive(addr, 0, &conn, &tx, &audio))
+                .await
+                .expect("stops at the first event");
+        }
+    }
 
     #[test]
     fn emulation_handle_is_the_fingerprint_prefix() {

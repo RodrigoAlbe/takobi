@@ -1,4 +1,5 @@
 use crate::{
+    audio::Audio,
     capture::{Capture, CaptureType, ICaptureEvent},
     client::ClientManager,
     config::{Config, ConfigClient},
@@ -19,6 +20,7 @@ use std::{
     io,
     net::{IpAddr, SocketAddr},
     sync::{Arc, Mutex, RwLock},
+    thread,
     time::Duration,
 };
 use thiserror::Error;
@@ -64,6 +66,8 @@ pub struct Service {
     capture_status: Status,
     /// status of input emulation (enabled / disabled)
     emulation_status: Status,
+    /// incoming connections with their certificate fingerprint
+    connected: HashMap<SocketAddr, String>,
     /// keep track of registered connections to avoid duplicate barriers
     incoming_conns: HashSet<SocketAddr>,
     /// map from capture handle to connection info
@@ -131,15 +135,36 @@ impl Service {
         // load certificate
         let cert = crypto::load_or_generate_key_and_cert(config.cert_path())?;
         let public_key_fingerprint = crypto::certificate_fingerprint(&cert);
+        log::info!("fingerprint of this device: {public_key_fingerprint}");
 
         // create frontend communication adapter, exit if already running
         let frontend_listener = AsyncFrontendListener::new().await?;
 
         let authorized_keys = Arc::new(RwLock::new(config.authorized_fingerprints()));
+        // sound shares their connections, as it has to arrive in time as well
+        let audio = Audio::spawn(config.sound_enabled(), config.microphone_enabled());
+        // Windows devices connect to the Mac
+        let (listener_audio, conn_audio) = if cfg!(target_os = "macos") {
+            (audio, Audio::default())
+        } else {
+            (Audio::default(), audio)
+        };
         // listener + connection
-        let listener =
-            LanMouseListener::new(config.port(), cert.clone(), authorized_keys.clone()).await?;
-        let conn = LanMouseConnection::new(cert.clone(), client_manager.clone());
+        let listener = LanMouseListener::new(
+            config.port(),
+            cert.clone(),
+            authorized_keys.clone(),
+            listener_audio,
+        )
+        .await?;
+        let conn = LanMouseConnection::new(
+            cert.clone(),
+            client_manager.clone(),
+            authorized_keys.clone(),
+            conn_audio,
+        );
+
+        input_capture::prioritize_thread();
 
         // clipboard and file sharing over a separate, reliable link
         crate::share::spawn(
@@ -199,6 +224,7 @@ impl Service {
             pending_frontend_events: Default::default(),
             capture_status: Default::default(),
             emulation_status: Default::default(),
+            connected: Default::default(),
             incoming_conn_info: Default::default(),
             incoming_conns: Default::default(),
             next_trigger_handle: 0,
@@ -227,6 +253,14 @@ impl Service {
         // other systems send signals
         #[cfg(not(windows))]
         let close_requested = CancellationToken::new();
+        if self.config.exit_on_eof() {
+            let close_requested = close_requested.clone();
+            // not `tokio::io::stdin()`, which the runtime would wait for when we exit
+            thread::spawn(move || {
+                let _ = io::copy(&mut io::stdin(), &mut io::sink());
+                close_requested.cancel();
+            });
+        }
 
         loop {
             tokio::select! {
@@ -238,7 +272,7 @@ impl Service {
                 _ = self.config.changed() => self.handle_config_change(),
                 r = signal::ctrl_c() => break r.expect("failed to wait for CTRL+C"),
                 _ = close_requested.cancelled() => {
-                    log::info!("asked to exit by the system");
+                    log::info!("asked to exit");
                     break;
                 }
             }
@@ -298,7 +332,12 @@ impl Service {
                 self.save_config();
             }
             FrontendRequest::ResolveDns(handle) => self.resolve(handle),
-            FrontendRequest::Sync => self.sync_frontend(),
+            FrontendRequest::Sync => {
+                self.sync_frontend();
+                for (addr, fingerprint) in self.connected.clone() {
+                    self.notify_frontend(FrontendEvent::DeviceConnected { addr, fingerprint });
+                }
+            }
             FrontendRequest::RemoveAuthorizedKey(key) => {
                 self.remove_authorized_key(key);
                 self.save_config();
@@ -383,6 +422,7 @@ impl Service {
     fn handle_emulation_event(&mut self, event: EmulationEvent) {
         match event {
             EmulationEvent::ConnectionAttempt { fingerprint } => {
+                log::warn!("rejected a device that is not authorized: {fingerprint}");
                 self.notify_frontend(FrontendEvent::ConnectionAttempt { fingerprint });
             }
             EmulationEvent::Entered {
@@ -403,7 +443,9 @@ impl Service {
                 }
             }
             EmulationEvent::Disconnected { addr } => {
-                if let Some(addr) = self.remove_incoming(addr) {
+                self.remove_incoming(addr);
+                // also if it never entered this device: `DeviceConnected` was sent
+                if self.connected.remove(&addr).is_some() {
                     self.notify_frontend(FrontendEvent::IncomingDisconnected(addr));
                 }
             }
@@ -431,6 +473,7 @@ impl Service {
             }
             EmulationEvent::ReleaseNotify => self.capture.release(),
             EmulationEvent::Connected { addr, fingerprint } => {
+                self.connected.insert(addr, fingerprint.clone());
                 self.notify_frontend(FrontendEvent::DeviceConnected { addr, fingerprint });
             }
             EmulationEvent::PeerHello { addr, commit } => {
@@ -734,6 +777,8 @@ impl Service {
             log::info!("spawning {kind} hook for client {handle}");
             let mut command = Command::new("sh");
             command.arg("-c").arg(cmd.as_str());
+            // ours may tell us when to exit
+            command.stdin(std::process::Stdio::null());
             // without a console to share, the shell would open its own window
             #[cfg(windows)]
             if !crate::logging::has_stderr() {

@@ -379,6 +379,12 @@ The log level is set with the environment variable `LAN_MOUSE_LOG_LEVEL`
 (`error`, `warn`, `info`, `debug` or `trace`).
 </details>
 
+## Menu bar / notification area app
+`lan-mouse-tray` (macOS and Windows) turns Lan Mouse on and off without a terminal: it starts the daemon next to it, restarts it if it fails, and stops it when it is turned off or quits. It uses `config.toml` next to it if there is one, and the default location otherwise. Logs are in `~/Library/Logs/Lan Mouse` or `%LOCALAPPDATA%\lan-mouse\logs`.
+
+- macOS: `build-aux/macos-app.sh <directory>` builds `Lan Mouse.app`.
+- Windows: `cargo build --release --no-default-features -p lan-mouse -p lan-mouse-tray`, then put both executables in one directory.
+
 ## Systemd Service
 
 In order to start lan-mouse with a graphical session automatically,
@@ -416,12 +422,21 @@ release_bind = [ "KeyA", "KeyS", "KeyD", "KeyF" ]
 # optional port (defaults to 4242)
 port = 4242
 
-# share the clipboard (text, rich text, images) with connected devices
+# share copied text (up to 1 MiB) with connected devices
 # (defaults to true)
 clipboard = true
 # send files copied in the file manager to connected devices; once
-# received they are put on the clipboard, ready to paste (defaults to true)
-file_transfer = true
+# received they are put on the clipboard, ready to paste (defaults to false,
+# as large copies compete with input for the network)
+file_transfer = false
+
+# play the sound of a connected Mac on this (Windows) device, which mutes the Mac
+# meanwhile. Has to be enabled on both devices, needs macOS 14.2 (defaults to false)
+sound = true
+# let the programs on a Mac use the microphone of this (Windows) device, which is
+# only on while one of them listens. Has to be enabled on both devices. The Mac needs
+# a driver, see `build-aux/macos-microphone.sh` (defaults to false)
+microphone = true
 # copied files larger than this in total (MiB) are not sent (defaults to 2048)
 file_auto_limit_mb = 2048
 # where received files are stored (defaults to Downloads/Lan Mouse)

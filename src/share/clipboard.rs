@@ -4,7 +4,7 @@ use std::{path::PathBuf, thread};
 
 use clipboard_rs::{
     Clipboard, ClipboardContent, ClipboardContext, ClipboardHandler, ClipboardWatcher,
-    ClipboardWatcherContext, ContentFormat, RustImageData, common::RustImage,
+    ClipboardWatcherContext, ContentFormat,
 };
 use sha2::{Digest, Sha256};
 use tokio::sync::mpsc::UnboundedSender;
@@ -33,14 +33,6 @@ impl ClipData {
         let mut h = Sha256::new();
         match self {
             ClipData::Parts(parts) => {
-                // Images are re-encoded by the OS, so only text-like parts
-                // identify contents reliably; fall back to images otherwise.
-                let texty: Vec<_> = parts.iter().filter(|(k, _)| *k == ClipKind::Text).collect();
-                let parts: Vec<_> = if texty.is_empty() {
-                    parts.iter().collect()
-                } else {
-                    texty
-                };
                 for (kind, data) in parts {
                     h.update(format!("{kind:?}:{}:", data.len()));
                     h.update(data);
@@ -105,39 +97,16 @@ pub(crate) fn read() -> Option<ClipData> {
             }
         }
     }
-    let mut parts = Vec::new();
-    if ctx.has(ContentFormat::Text) {
-        if let Ok(t) = ctx.get_text() {
-            if !t.is_empty() {
-                parts.push((ClipKind::Text, t.into_bytes()));
-            }
-        }
-    }
-    if ctx.has(ContentFormat::Html) {
-        if let Ok(t) = ctx.get_html() {
-            if !t.is_empty() {
-                parts.push((ClipKind::Html, t.into_bytes()));
-            }
-        }
-    }
-    if ctx.has(ContentFormat::Rtf) {
-        if let Ok(t) = ctx.get_rich_text() {
-            if !t.is_empty() {
-                parts.push((ClipKind::Rtf, t.into_bytes()));
-            }
-        }
-    }
-    if ctx.has(ContentFormat::Image) {
-        match ctx.get_image().and_then(|i| i.to_png()) {
-            Ok(png) => parts.push((ClipKind::Png, png.get_bytes().to_vec())),
-            Err(e) => log::debug!("clipboard image unreadable: {e}"),
-        }
-    }
-    if parts.is_empty() {
-        None
-    } else {
-        Some(ClipData::Parts(parts))
-    }
+    // Text only: Windows drops the text when it comes with an image, and a large
+    // image would stall the loop that carries mouse and keyboard.
+    let text = ctx.get_text().ok().filter(|t| !t.is_empty())?;
+    let text = normalize_newlines(&text);
+    Some(ClipData::Parts(vec![(ClipKind::Text, text.into_bytes())]))
+}
+
+/// Text travels with `\n` line ends, whatever the OS uses.
+fn normalize_newlines(text: &str) -> String {
+    text.replace("\r\n", "\n")
 }
 
 pub(crate) fn write(data: &ClipData) -> Result<(), String> {
@@ -152,19 +121,15 @@ pub(crate) fn write(data: &ClipData) -> Result<(), String> {
             )
             .map_err(|e| e.to_string()),
         ClipData::Parts(parts) => {
-            let mut contents = Vec::new();
-            for (kind, data) in parts {
-                let text = || String::from_utf8_lossy(data).into_owned();
-                match kind {
-                    ClipKind::Text => contents.push(ClipboardContent::Text(text())),
-                    ClipKind::Html => contents.push(ClipboardContent::Html(text())),
-                    ClipKind::Rtf => contents.push(ClipboardContent::Rtf(text())),
-                    ClipKind::Png => match RustImageData::from_bytes(data) {
-                        Ok(img) => contents.push(ClipboardContent::Image(img)),
-                        Err(e) => log::warn!("received image is invalid: {e}"),
-                    },
-                }
-            }
+            let contents = parts
+                .iter()
+                .map(|(ClipKind::Text, data)| {
+                    let text = String::from_utf8_lossy(data).into_owned();
+                    #[cfg(windows)]
+                    let text = normalize_newlines(&text).replace('\n', "\r\n");
+                    ClipboardContent::Text(text)
+                })
+                .collect();
             ctx.set(contents).map_err(|e| e.to_string())
         }
     }
@@ -194,4 +159,14 @@ pub(crate) fn watch(tx: UnboundedSender<()>) {
             watcher.start_watch();
         })
         .expect("spawn clipboard watcher");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn line_ends_are_normalized() {
+        assert_eq!(normalize_newlines("um\r\ndois\ntrês"), "um\ndois\ntrês");
+    }
 }

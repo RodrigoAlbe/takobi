@@ -136,6 +136,15 @@ fn start_service() -> Result<process::Child, io::Error> {
 }
 
 async fn run_service(config: Config) -> Result<(), ServiceError> {
+    #[cfg(all(target_os = "macos", not(feature = "gtk")))]
+    if !config.exit_on_eof() {
+        input_capture::prompt_for_permissions();
+    } else if input_capture::missing_permission().is_some() {
+        // The app asks for it and starts us again: only a new process sees that
+        // it was granted.
+        process::exit(lan_mouse_ipc::EXIT_PERMISSION_MISSING);
+    }
+
     let release_bind = config.release_bind();
     let config_path = config.config_path().to_owned();
     let mut service = Service::new(config).await?;

@@ -684,6 +684,7 @@ impl Emulation for MacOSEmulation {
                     key,
                     state,
                 } => {
+                    let key = swap_ctrl_and_cmd(key);
                     // Fallback table for Linux evdev keys that have no macOS CGKeyCode in
                     // the keycode crate's Chromium-derived table. F13/F14/F15 are the
                     // conventional macOS stand-ins for Print Screen / Scroll Lock / Pause,
@@ -746,6 +747,21 @@ impl Emulation for MacOSEmulation {
     async fn destroy(&mut self, _handle: EmulationHandle) {}
 
     async fn terminate(&mut self) {}
+}
+
+/// Ctrl on a PC keyboard acts as Cmd, so Ctrl+C and Ctrl+V copy and paste;
+/// the Windows key acts as Control.
+// shortcut: always on and only for key events, which is all a Windows sender
+// emits; needs a setting and the `Modifiers` event once a Mac or Linux sends
+fn swap_ctrl_and_cmd(key: u32) -> u32 {
+    use scancode::Linux::*;
+    match scancode::Linux::try_from(key) {
+        Ok(KeyLeftCtrl) => KeyLeftMeta as u32,
+        Ok(KeyRightCtrl) => KeyRightMeta as u32,
+        Ok(KeyLeftMeta) => KeyLeftCtrl as u32,
+        Ok(KeyRightMeta) => KeyRightCtrl as u32,
+        _ => key,
+    }
 }
 
 fn update_modifiers(modifiers: &Cell<XMods>, key: u32, state: u8) -> bool {
@@ -846,6 +862,51 @@ bitflags! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The keys that differ on a Brazilian ABNT2 keyboard, against the virtual
+    /// keys the macOS layout "Brazilian - ABNT2" expects.
+    #[test]
+    fn abnt2_keys_are_mapped() {
+        use scancode::Linux::*;
+        for (key, mac) in [
+            (KeySemicolon, 0x29),  // ç
+            (KeyApostrophe, 0x27), // ~ ^
+            (KeyLeftBrace, 0x21),  // ´ `
+            (KeyRightBrace, 0x1e), // [ {
+            (KeyBackslash, 0x2a),  // ] }
+            (Key102nd, 0x0a),      // \ |
+            (KeySlash, 0x2c),      // ; :
+            (KeyRo, 0x5e),         // / ?
+            (KeyGrave, 0x32),      // ' "
+            (KeyKpComma, 0x5f),    // keypad .
+        ] {
+            let map = KeyMap::from_key_mapping(KeyMapping::Evdev(key as u16)).unwrap();
+            assert_eq!(map.mac, mac, "{key:?}");
+        }
+    }
+
+    #[test]
+    fn ctrl_acts_as_cmd_and_windows_key_as_control() {
+        use scancode::Linux::*;
+        for (key, mac, flag) in [
+            (KeyLeftCtrl, 0x37, CGEventFlags::CGEventFlagCommand),
+            (KeyRightCtrl, 0x36, CGEventFlags::CGEventFlagCommand),
+            (KeyLeftMeta, 0x3b, CGEventFlags::CGEventFlagControl),
+            (KeyRightMeta, 0x3e, CGEventFlags::CGEventFlagControl),
+            (KeyLeftAlt, 0x3a, CGEventFlags::CGEventFlagAlternate),
+            (KeyLeftShift, 0x38, CGEventFlags::CGEventFlagShift),
+        ] {
+            let swapped = swap_ctrl_and_cmd(key as u32);
+            let map = KeyMap::from_key_mapping(KeyMapping::Evdev(swapped as u16)).unwrap();
+            assert_eq!(map.mac, mac, "{key:?}");
+            let mods = Cell::new(XMods::empty());
+            assert!(update_modifiers(&mods, swapped, 1));
+            assert_eq!(to_cgevent_flags(mods.get()), flag, "{key:?}");
+            assert!(update_modifiers(&mods, swapped, 0));
+            assert!(mods.get().is_empty(), "{key:?} stays held");
+        }
+        assert_eq!(swap_ctrl_and_cmd(KeyV as u32), KeyV as u32);
+    }
 
     #[test]
     fn function_keys_are_recognized() {

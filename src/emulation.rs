@@ -145,12 +145,19 @@ impl ListenTask {
         let mut interval = tokio::time::interval(Duration::from_secs(5));
         let mut last_response = HashMap::new();
         let mut rejected_connections = HashMap::new();
+        // peers whose cursor finds a way back at the edge of this device
+        let mut entered = HashSet::new();
         loop {
             select! {
                 e = self.listener.next() => {match e {
                     Some(ListenEvent::Msg { event, addr, handle }) => {
                         log::trace!("{event} <-<-<-<-<- {addr}");
-                        last_response.insert(addr, (Instant::now(), handle));
+                        if last_response.insert(addr, (Instant::now(), handle)).is_none() {
+                            // it was given up for a while, but the connection still works
+                            if let Some(fingerprint) = self.listener.get_certificate_fingerprint(addr).await {
+                                self.event_tx.send(EmulationEvent::Connected { addr, fingerprint }).expect("channel closed");
+                            }
+                        }
                         match event {
                             ProtoEvent::Enter(pos) => {
                                 if let Some(fingerprint) = self.listener.get_certificate_fingerprint(addr).await {
@@ -158,13 +165,21 @@ impl ListenTask {
                                     self.event_tx.send(EmulationEvent::ReleaseNotify).expect("channel closed");
                                     self.listener.reply(addr, ProtoEvent::Ack(0)).await;
                                     self.event_tx.send(EmulationEvent::Entered{addr, pos: to_ipc_pos(pos), fingerprint}).expect("channel closed");
+                                    entered.insert(addr);
                                 }
                             }
                             ProtoEvent::Leave(_) => {
                                 self.emulation_proxy.remove(handle);
                                 self.listener.reply(addr, ProtoEvent::Ack(0)).await;
                             }
-                            ProtoEvent::Input(event) => self.emulation_proxy.consume(event, handle),
+                            ProtoEvent::Input(event) => {
+                                // the connection was replaced while the cursor was here
+                                if !entered.contains(&addr) {
+                                    log::info!("giving the cursor back: {addr} did not enter this device");
+                                    self.listener.reply(addr, ProtoEvent::Leave(0)).await;
+                                }
+                                self.emulation_proxy.consume(event, handle);
+                            }
                             ProtoEvent::Ping => self.listener.reply(addr, ProtoEvent::Pong(self.emulation_proxy.emulation_active.get())).await,
                             // Peer's version handshake reply (or proactive Hello
                             // from an older main build). We already sent our own
@@ -177,6 +192,7 @@ impl ListenTask {
                         }
                     }
                     Some(ListenEvent::Accept { addr, handle, fingerprint }) => {
+                        last_response.insert(addr, (Instant::now(), handle));
                         // release what the peer still held when its last connection
                         // dropped, its timeout no longer does once this one is active
                         self.emulation_proxy.remove(handle);
@@ -213,7 +229,8 @@ impl ListenTask {
                 },
                 _ = interval.tick() => {
                     let timed_out: Vec<_> = last_response
-                        .extract_if(|_, (instant, _)| instant.elapsed() > Duration::from_secs(1))
+                        // peers pause for a second after a lost ping
+                        .extract_if(|_, (instant, _)| instant.elapsed() > Duration::from_secs(2))
                         .collect();
                     for (addr, (_, handle)) in timed_out {
                         // the peer may already have reconnected from another port
@@ -221,6 +238,7 @@ impl ListenTask {
                             log::warn!("releasing keys: {addr} not responding!");
                             self.emulation_proxy.remove(handle);
                         }
+                        entered.remove(&addr);
                         self.event_tx.send(EmulationEvent::Disconnected { addr }).expect("channel closed");
                     }
                 }

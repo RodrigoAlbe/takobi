@@ -615,6 +615,7 @@ fn event_tap_thread(
     ready: std::sync::mpsc::Sender<Result<CFRunLoop, MacosCaptureCreationError>>,
     exit: oneshot::Sender<()>,
 ) {
+    crate::prioritize_thread();
     // Clone now: create_event_tap consumes notify_tx into its closure.
     let display_notify_tx = notify_tx.clone();
 
@@ -767,6 +768,33 @@ fn request_macos_capture_permissions() -> Result<(), MacosCaptureCreationError> 
     Ok(())
 }
 
+/// Shows the system dialogs for missing permissions, which also add this app to
+/// the lists in the system settings. For builds without a GUI, see below.
+pub fn prompt_for_permissions() {
+    use core_foundation::{
+        base::TCFType, boolean::CFBoolean, dictionary::CFDictionary, string::CFString,
+    };
+    // value of kAXTrustedCheckOptionPrompt
+    let prompt = CFString::from_static_string("AXTrustedCheckOptionPrompt");
+    let options = CFDictionary::from_CFType_pairs(&[(prompt, CFBoolean::true_value())]);
+    // SAFETY: `options` outlives the call
+    unsafe {
+        AXIsProcessTrustedWithOptions(options.as_concrete_TypeRef().cast());
+        CGRequestListenEventAccess();
+    }
+}
+
+/// The page of the privacy settings where the next missing permission is granted.
+pub fn missing_permission() -> Option<&'static str> {
+    if !request_accessibility_permission() {
+        Some("Privacy_Accessibility")
+    } else if !request_input_monitoring_permission() {
+        Some("Privacy_ListenEvent")
+    } else {
+        None
+    }
+}
+
 fn request_accessibility_permission() -> bool {
     // Silent check. The GUI owns the one-time user-visible prompt at
     // startup (see lan_mouse_gtk::macos_privacy) so retries triggered by
@@ -852,6 +880,7 @@ extern "C" {
         seconds: CFTimeInterval,
     );
     fn CGPreflightListenEventAccess() -> bool;
+    fn CGRequestListenEventAccess() -> bool;
     /// Re-enable an event tap that was disabled by a
     /// `kCGEventTapDisabledByTimeout` event. The Apple-documented
     /// recovery path: see Quartz Event Services Reference. The `tap`
@@ -875,6 +904,7 @@ extern "C" {
 #[link(name = "ApplicationServices", kind = "framework")]
 extern "C" {
     fn AXIsProcessTrusted() -> bool;
+    fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
 }
 
 unsafe fn configure_cf_settings() -> Result<(), MacosCaptureCreationError> {

@@ -60,6 +60,9 @@ pub enum IpcError {
 
 pub const DEFAULT_PORT: u16 = 4242;
 
+/// exit code of a daemon that was started by the tray app
+pub const EXIT_PERMISSION_MISSING: i32 = 77;
+
 #[derive(Debug, Default, Eq, Hash, PartialEq, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Position {
@@ -337,5 +340,7 @@ pub fn is_service_running() -> bool {
 /// Check if a lan-mouse service is already running by probing the IPC socket.
 #[cfg(windows)]
 pub fn is_service_running() -> bool {
-    std::net::TcpStream::connect("127.0.0.1:5252").is_ok()
+    // not by connecting: Windows takes two seconds to report a closed port
+    std::net::TcpListener::bind("127.0.0.1:5252")
+        .is_err_and(|e| e.kind() == io::ErrorKind::AddrInUse)
 }

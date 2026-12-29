@@ -32,8 +32,9 @@ use proto::{ClipKind, ClipPart, Frame, Header};
 const DEBOUNCE: Duration = Duration::from_millis(150);
 /// after we write the clipboard, ignore change notifications this long
 const SUPPRESS: Duration = Duration::from_millis(1200);
-/// largest clipboard contents (text + images) we send
-const MAX_CLIP: u64 = 64 * 1024 * 1024;
+/// largest clipboard contents we send; hashing and copying them happens on the
+/// loop that carries mouse and keyboard
+const MAX_CLIP: u64 = 1024 * 1024;
 
 pub(crate) struct ShareConfig {
     pub port: u16,
@@ -160,11 +161,11 @@ impl Share {
                 }
                 let size: u64 = parts.iter().map(|(_, d)| d.len() as u64).sum();
                 if size > MAX_CLIP {
-                    log::info!("clipboard too large to share ({size} bytes)");
+                    log::warn!("clipboard too large to share ({size} bytes)");
                     return;
                 }
                 for (fp, link) in self.links.senders() {
-                    log::debug!("sending clipboard to {}", short(&fp));
+                    log::info!("sending clipboard to {}: {size} bytes", short(&fp));
                     link.send(clip_frame(&parts));
                 }
             }
@@ -275,7 +276,7 @@ impl Share {
                     return;
                 };
                 let data = ClipData::Parts(parts);
-                log::debug!("clipboard from {}: {}", short(&fp), data.describe());
+                log::info!("clipboard from {}: {}", short(&fp), data.describe());
                 self.apply(data).await;
             }
             Header::FilesBegin {
@@ -379,8 +380,8 @@ fn clip_frame(parts: &[(ClipKind, Vec<u8>)]) -> Frame {
 }
 
 fn split_parts(parts: &[ClipPart], body: Vec<u8>) -> Option<Vec<(ClipKind, Vec<u8>)>> {
-    let total: u64 = parts.iter().map(|p| p.len).sum();
-    if total != body.len() as u64 {
+    let total = parts.iter().try_fold(0u64, |sum, p| sum.checked_add(p.len));
+    if total != Some(body.len() as u64) {
         return None;
     }
     let mut out = Vec::new();

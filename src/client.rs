@@ -133,8 +133,9 @@ impl ClientManager {
     }
 
     /// whether the client exists, i.e. has not been removed
-    pub(crate) fn contains(&self, handle: ClientHandle) -> bool {
-        self.clients.borrow().contains_key(&handle)
+    pub(crate) fn is_active(&self, handle: ClientHandle) -> bool {
+        let clients = self.clients.borrow();
+        clients.get(&handle).is_some_and(|(_, s)| s.active)
     }
 
     /// get the config & state of the given client
