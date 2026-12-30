@@ -30,7 +30,7 @@ mod imp {
     };
 
     const KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
-    const NAME: PCWSTR = w!("Lan Mouse");
+    const NAME: PCWSTR = w!("Takobi");
 
     pub fn enabled() -> bool {
         unsafe {

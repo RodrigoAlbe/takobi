@@ -197,7 +197,7 @@ fn daemon_command(log: Option<&File>) -> Command {
 /// One log per start of the app, next to the one of the previous start.
 fn open_log() -> io::Result<File> {
     #[cfg(target_os = "macos")]
-    let dir = env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Logs/Lan Mouse"));
+    let dir = env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Logs/Takobi"));
     #[cfg(windows)]
     let dir = env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("lan-mouse/logs"));
     let dir = dir.ok_or(io::ErrorKind::NotFound)?;
@@ -297,8 +297,8 @@ impl Ui {
                 "Falta permissão. Abrir Ajustes…",
             ),
             Some(Problem::RunsElsewhere) => t(
-                "Lan Mouse is already running elsewhere",
-                "O Lan Mouse já está aberto em outra janela",
+                "Takobi is already running elsewhere",
+                "O Takobi já está aberto em outra janela",
             ),
             Some(Problem::Exited) => t(
                 "Stopped unexpectedly. Trying again…",
@@ -325,7 +325,7 @@ impl Ui {
         } else {
             t("Turn on", "Ligar")
         });
-        let _ = self.tray.set_tooltip(Some(format!("Lan Mouse\n{status}")));
+        let _ = self.tray.set_tooltip(Some(format!("Takobi\n{status}")));
         #[cfg(target_os = "macos")]
         let _ = self.tray.set_icon_templated(Some(icon(on)));
         #[cfg(windows)]
@@ -342,8 +342,8 @@ impl Ui {
     }
 }
 
-/// From the app icon, as RGBA: a template image for the macOS menu bar, which
-/// fades items that are off, and a button that loses its color on Windows.
+/// The octopus is awake when on and asleep when off, as RGBA: a template image for
+/// the macOS menu bar and a button on Windows. From `icons/render.sh`.
 fn icon(on: bool) -> Icon {
     #[cfg(target_os = "macos")]
     let (on_rgba, off_rgba, size) = (

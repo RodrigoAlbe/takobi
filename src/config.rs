@@ -83,7 +83,7 @@ struct ConfigToml {
     ctrl_as_cmd: Option<bool>,
     /// largest total size, in MiB, of copied files that are sent automatically
     file_auto_limit_mb: Option<u64>,
-    /// where received files are stored (default: Downloads/Lan Mouse)
+    /// where received files are stored (default: Downloads/Takobi)
     download_dir: Option<PathBuf>,
 }
 

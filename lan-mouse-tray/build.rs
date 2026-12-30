@@ -1,11 +1,11 @@
 fn main() {
-    const ICO: &str = "../build-aux/lan-mouse.ico";
+    const ICO: &str = "icons/app.ico";
     println!("cargo::rerun-if-changed={ICO}");
     if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows") {
         winresource::WindowsResource::new()
             .set_icon(ICO)
-            .set("ProductName", "Lan Mouse")
-            .set("FileDescription", "Lan Mouse")
+            .set("ProductName", "Takobi")
+            .set("FileDescription", "Takobi")
             // the version of the common controls that has all functions tray-icon uses
             .set_manifest(
                 r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">

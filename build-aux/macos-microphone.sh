@@ -1,18 +1,18 @@
 #!/bin/bash
 # Builds the driver of the virtual microphone for macOS into the given directory.
 # Needs Xcode. The driver is BlackHole (GPL-3.0, Existential Audio Inc.) with two
-# devices: a microphone, and an output for Lan Mouse that is not offered as speaker.
+# devices: a microphone, and an output for Takobi that is not offered as speaker.
 # To install it, copy it to /Library/Audio/Plug-Ins/HAL and restart the Mac.
 set -euo pipefail
 
 out=${1:?usage: $0 <directory> [name of the microphone]}
-name=${2:-Lan Mouse Microphone}
+name=${2:-Takobi Microphone}
 commit=fd80bb03a7e64de91f95698acff67168d28ab195
 id=io.github.rodrigoalbe.LanMouse.Microphone
 
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
-icon=$(cd "$(dirname "$0")" && pwd)/lan-mouse.ico
+icon=$(cd "$(dirname "$0")" && pwd)/../lan-mouse-tray/icons/app.ico
 src=$(mktemp -d)
 trap 'rm -rf "$src"' EXIT
 git clone --quiet https://github.com/ExistentialAudio/BlackHole.git "$src/BlackHole"
@@ -26,17 +26,17 @@ sed -i '' "s/e395c745-4eea-4d94-bb92-46224221047c/6d1f5b1e-0c0e-4b7e-9d53-5b7e2f
 
 # a header, as names with spaces do not survive the command line of xcodebuild
 # the name and the logo of BlackHole are not for modified versions
-sed -i '' -E 's/CFSTR\("BlackHole( Box)?"\)/CFSTR("Lan Mouse\1")/' BlackHole/BlackHole.c
+sed -i '' -E 's/CFSTR\("BlackHole( Box)?"\)/CFSTR("Takobi\1")/' BlackHole/BlackHole.c
 sips -s format icns "$icon" --out BlackHole/BlackHole.icns > /dev/null
 cat > "$src/names.h" <<EOF
 #define kDriver_Name "LanMouseMicrophone"
 #define kHas_Driver_Name_Format false
 #define kPlugIn_BundleID "$id"
-#define kManufacturer_Name "Lan Mouse"
+#define kManufacturer_Name "Takobi"
 #define kDevice_Name "$name"
 #define kDevice_HasInput true
 #define kDevice_HasOutput false
-#define kDevice2_Name "Lan Mouse"
+#define kDevice2_Name "Takobi"
 #define kDevice2_IsHidden false
 #define kDevice2_HasInput false
 #define kDevice2_HasOutput true

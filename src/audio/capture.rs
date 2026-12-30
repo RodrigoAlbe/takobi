@@ -106,7 +106,7 @@ impl Capture {
                 CATapDescription::alloc(),
                 &excluded,
             );
-            description.setName(&NSString::from_str("Lan Mouse"));
+            description.setName(&NSString::from_str("Takobi"));
             description.setPrivate(true);
             description.setMuteBehavior(CATapMuteBehavior::MutedWhenTapped);
             check(
@@ -120,10 +120,7 @@ impl Capture {
                 &CFString::from_str(&description.UUID().UUIDString().to_string()),
             )]);
             let device = dictionary(&[
-                (
-                    kAudioAggregateDeviceNameKey,
-                    &CFString::from_str("Lan Mouse"),
-                ),
+                (kAudioAggregateDeviceNameKey, &CFString::from_str("Takobi")),
                 (
                     kAudioAggregateDeviceUIDKey,
                     &CFString::from_str(&NSUUID::new().UUIDString().to_string()),

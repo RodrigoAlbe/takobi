@@ -281,7 +281,7 @@ pub(crate) fn default_download_dir() -> PathBuf {
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
-    home.join("Downloads").join("Lan Mouse")
+    home.join("Downloads").join("Takobi")
 }
 
 #[cfg(test)]

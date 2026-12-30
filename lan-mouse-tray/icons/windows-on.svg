@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<rect width="1024" height="1024" rx="210" fill="#e8622a">
+</rect>
+<g transform="translate(87 87) scale(0.9953) translate(-85 -98)">
+<mask id="mw" maskUnits="userSpaceOnUse" x="-40" y="-40" width="1140" height="1140">
+<g fill="#fff" stroke="#fff" stroke-width="20">
+<path d="M512 148C700 148 812 282 812 446C812 540 780 590 780 640C780 700 830 716 868 700C912 684 940 742 900 780C846 832 742 824 706 748C700 800 720 838 706 868C684 912 620 904 606 850C598 818 604 790 592 764C576 800 584 850 560 880C538 908 486 908 464 880C440 850 448 800 432 764C420 790 426 818 418 850C404 904 340 912 318 868C304 838 324 800 318 748C282 824 178 832 124 780C84 742 112 684 156 700C194 716 244 700 244 640C244 590 212 540 212 446C212 282 324 148 512 148Z">
+</path>
+</g>
+<circle cx="394" cy="462" r="70" fill="#000">
+</circle>
+<circle cx="630" cy="462" r="70" fill="#000">
+</circle>
+<path d="M430 592C462 646 562 646 594 592" fill="none" stroke="#000" stroke-width="50" stroke-linecap="round">
+</path>
+</mask>
+<rect x="-40" y="-40" width="1140" height="1140" fill="#fff" mask="url(#mw)">
+</rect>
+</g>
+</svg>

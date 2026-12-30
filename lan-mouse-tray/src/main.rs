@@ -1,5 +1,5 @@
-//! Menu bar (macOS) or notification area (Windows) app that turns Lan Mouse on
-//! and off. Off means that the daemon does not run at all.
+//! Menu bar (macOS) or notification area (Windows) app, Takobi, that turns
+//! lan-mouse on and off. Off means that the daemon does not run at all.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(any(windows, target_os = "macos"))]

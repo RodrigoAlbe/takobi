@@ -1,6 +1,8 @@
-# Lan Mouse with sound, microphone and an on/off button
+<img src="lan-mouse-tray/icons/app.svg" width="128" alt="Takobi, a white octopus on orange">
 
-A fork of [Lan Mouse](https://github.com/feschber/lan-mouse) by Ferdinand Schober and contributors, which shares one keyboard and mouse between computers. It adds what we were missing with the keyboard on a Windows PC and a Mac next to it:
+# Takobi
+
+One keyboard and mouse for several computers, together with their sound, microphone and clipboard. Takobi is a fork of [Lan Mouse](https://github.com/feschber/lan-mouse) by Ferdinand Schober and contributors, which does the sharing of keyboard and mouse. It adds what we were missing with the keyboard on a Windows PC and a Mac next to it:
 
 - **On/off button** in the macOS menu bar and the Windows notification area, in English and Portuguese ([more](#menu-bar--notification-area-app))
 - **Sound**: what the Mac plays comes out of the headset of the PC
@@ -11,7 +13,7 @@ A fork of [Lan Mouse](https://github.com/feschber/lan-mouse) by Ferdinand Schobe
 ## Before you try it
 - We use it with one Mac (Apple silicon, macOS 27) and one Windows PC. On Linux it compiles and passes its tests, but nobody has used it there; sound, microphone and the button do not exist on Linux.
 - The app needs macOS 14.4 or newer.
-- What we merged from Lan Mouse on 29 December 2026 has only run in tests so far, not yet between two computers.
+- What we merged from Lan Mouse on 29 December 2026 has been in use on our two computers only since that day.
 - Sound only goes from a Mac to Windows, the microphone only from Windows to a Mac.
 - There are no downloads, you build it yourself. macOS therefore asks for the permissions again after every build.
 - It also connects to the original Lan Mouse 0.12, but needs this version on both devices for everything listed above.
@@ -20,9 +22,9 @@ A fork of [Lan Mouse](https://github.com/feschber/lan-mouse) by Ferdinand Schobe
 You need [Rust](https://rustup.rs) and a copy of this repository. The commands run in its directory.
 
 ### Mac
-1. `brew install librsvg`, then `build-aux/macos-app.sh /Applications` builds `Lan Mouse.app` there.
-2. Write the configuration below to `~/.config/lan-mouse/config.toml` and open the app.
-3. Click its icon in the menu bar, then "Permission missing. Open Settings…". Add Lan Mouse with **+**. On macOS 27, choose **Override System Protections** in the next step and confirm all warnings, otherwise it disappears from the list again. Do the same for Input Monitoring.
+1. `brew install librsvg`, then `build-aux/macos-app.sh /Applications` builds `Takobi.app` there.
+2. Write the configuration below to `~/.config/lan-mouse/config.toml` and open the app. The programs and the configuration keep the names they have in Lan Mouse.
+3. Click its icon in the menu bar, then "Permission missing. Open Settings…". Add Takobi with **+**. On macOS 27, choose **Override System Protections** in the next step and confirm all warnings, otherwise it disappears from the list again. Do the same for Input Monitoring.
 
 These permissions allow the app to control the whole Mac, which is what moving its cursor and typing on it takes.
 
@@ -34,7 +36,7 @@ These permissions allow the app to control the whole Mac, which is what moving i
 We build the Windows programs on the Mac, with `brew install mingw-w64`, `rustup target add x86_64-pc-windows-gnu` and `--target x86_64-pc-windows-gnu`.
 
 ### Configuration
-Each device has to trust the fingerprint of the other one. After the first start it is in the log of the device, in the line `fingerprint of this device` (`~/Library/Logs/Lan Mouse/app.log` or `%LOCALAPPDATA%\lan-mouse\logs\app.log`).
+Each device has to trust the fingerprint of the other one. After the first start it is in the log of the device, in the line `fingerprint of this device` (`~/Library/Logs/Takobi/app.log` or `%LOCALAPPDATA%\lan-mouse\logs\app.log`).
 
 On the Mac:
 ```toml
@@ -62,7 +64,7 @@ hostname = "my-mac.local"
 activate_on_startup = true
 ```
 
-Turn Lan Mouse off and on again after a change of `sound`, `microphone` or `ctrl_as_cmd`. To copy files as well, add `file_transfer = true` on both. All settings are explained [below](#configuration-1).
+Turn Takobi off and on again after a change of `sound`, `microphone` or `ctrl_as_cmd`. To copy files as well, add `file_transfer = true` on both. All settings are explained [below](#configuration-1).
 
 ### Microphone driver
 Programs on the Mac see the microphone of the PC through a virtual one. It is [BlackHole](https://github.com/ExistentialAudio/BlackHole) by Existential Audio (GPL-3.0) under another name, and building it takes Xcode:
@@ -73,7 +75,7 @@ sudo ditto target/LanMouseMicrophone.driver /Library/Audio/Plug-Ins/HAL/LanMouse
 sudo killall coreaudiod
 ```
 
-Then choose "Lan Mouse Microphone" in the program that should hear you. To remove it, delete that directory in `/Library/Audio/Plug-Ins/HAL` and restart the Mac.
+Then choose "Takobi Microphone" in the program that should hear you. To remove it, delete that directory in `/Library/Audio/Plug-Ins/HAL` and restart the Mac.
 
 ## License
 GPL-3.0-or-later, like Lan Mouse. Please report problems with this version here and not to Lan Mouse, whose own README follows.
@@ -462,9 +464,9 @@ The log level is set with the environment variable `LAN_MOUSE_LOG_LEVEL`
 </details>
 
 ## Menu bar / notification area app
-`lan-mouse-tray` (macOS and Windows) turns Lan Mouse on and off without a terminal: it starts the daemon next to it, restarts it if it fails, and stops it when it is turned off or quits. It uses `config.toml` next to it if there is one, and the default location otherwise. Logs are in `~/Library/Logs/Lan Mouse` or `%LOCALAPPDATA%\lan-mouse\logs`.
+Takobi (`lan-mouse-tray`, macOS and Windows) turns the sharing on and off without a terminal: it starts the daemon next to it, restarts it if it fails, and stops it when it is turned off or quits. It uses `config.toml` next to it if there is one, and the default location otherwise. Logs are in `~/Library/Logs/Lan Mouse` or `%LOCALAPPDATA%\lan-mouse\logs`.
 
-- macOS: `build-aux/macos-app.sh <directory>` builds `Lan Mouse.app`.
+- macOS: `build-aux/macos-app.sh <directory>` builds `Takobi.app`.
 - Windows: `cargo build --release --no-default-features -p lan-mouse -p lan-mouse-tray`, then put both executables in one directory.
 
 ## Systemd Service
